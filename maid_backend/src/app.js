@@ -1,85 +1,109 @@
-require("dotenv").config();
-const fastify = require("fastify")({
-  logger: true,
-  bodyLimit: 10 * 1024 * 1024 // 5MB หรือปรับตามต้องการ
+require('dotenv').config();
+const path = require('path');
+const fastify = require('fastify')({ logger: true });
+
+fastify.register(require('@fastify/multipart'), {
+  limits: {
+    fileSize: 5 * 1024 * 1024, // 5MB
+  },
 });
-const fastifyCors = require("@fastify/cors");
-const connectDB = require("./config/db");
-const authRoutes = require("./routes/authRoutes");
-const userRoutes = require("./routes/userRoutes");
-const adminRoutes = require("./routes/adminRoutes");
-const maidRoutes = require("./routes/maidRoutes");
-const bookingRoutes = require("./routes/bookingRoutes");
-const addressRoutes = require("./routes/addressRoutes");
-const pricingRoutes = require("./routes/pricingRoutes");
 
-const PORT = process.env.PORT || 5000;
+const fastifyCors = require('@fastify/cors');
+const fastifyStatic = require('@fastify/static');
 
-// CORS
+const sequelize = require('./config/db');
+const { testConnection, syncDatabase } = require('./config/db');
+
+const authRoutes = require('./Routes/auth/authRoutes');
+const userRoutes = require('./Routes/user/user_profilesRoutes');
+const addressRoutes = require('./Routes/user/address/addressRoutes');
+const addressImageRoutes = require('./Routes/user/address/address-imagesRoutes');
+const locationRoutes = require('./Routes/user/address/locationRoutes');
+
+
+const PORT = process.env.PORT || 5001;
+
+fastify.register(authRoutes, { prefix: '/' });
+fastify.register(userRoutes, { prefix: '/user' });
+fastify.register(addressRoutes, { prefix: '/user' });
+fastify.register(addressImageRoutes, { prefix: '/user' });
+fastify.register(locationRoutes);
+
+const ALLOWED_ORIGINS = (process.env.CORS_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 fastify.register(fastifyCors, {
-  origin: [
-    "http://localhost:8000",
-    "http://localhost:3000",
-    "http://172.20.10.2:3000",
-    "http://172.20.10.2:8000",
-    "https://370d0a42e8c5.ngrok-free.app"
-  ],
+  origin: (origin, cb) => {
+    if (!ALLOWED_ORIGINS.length) return cb(null, true);
+    const ok = !origin || ALLOWED_ORIGINS.includes(origin);
+    cb(null, ok);
+  },
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  exposedHeaders: ['Content-Length'],
   credentials: true,
+  maxAge: 600,
 });
 
-// Middleware log request
-fastify.addHook("onRequest", async (request, reply) => {
-  fastify.log.info(`--- Incoming Request ---`);
-  fastify.log.info(`Method: ${request.method}`);
-  fastify.log.info(`URL: ${request.url}`);
-  fastify.log.info(`Headers: ${JSON.stringify(request.headers)}`);
+fastify.addHook('onRequest', async (req) => {
+  console.log(`➡️ ${req.method} ${req.url}`);
 });
 
-// เชื่อมต่อฐานข้อมูล
-connectDB(fastify);
-
-// Static files (เช่น /uploads)
-fastify.register(require("@fastify/static"), {
-  root: require("path").join(__dirname, "../uploads"),
-  prefix: "/uploads/",
-});
-
-// Register routes (ต้องแปลงแต่ละไฟล์ route ให้เป็น fastify plugin หรือใช้ fastify-express)
-fastify.register(authRoutes, { prefix: "/auth" });
-fastify.register(userRoutes, { prefix: "/users" });
-fastify.register(maidRoutes, { prefix: "/maids" });
-fastify.register(adminRoutes, { prefix: "/admin" });
-fastify.register(maidRoutes, { prefix: "/api/maids" });
-fastify.register(pricingRoutes, { prefix: "/api/pricing" });
-fastify.register(bookingRoutes, { prefix: "/api/bookings" });
-fastify.register(addressRoutes, { prefix: "/api/addresses" });
-
-
-// /status
-fastify.get("/status", async (request, reply) => {
-  const mongoose = require("mongoose");
-  if (mongoose.connection.readyState === 1) {
-    return { status: "Welcome to Maid APP" };
-  } else {
-    return { status: "Not connected" };
-  }
-});
-
-// /admin/health
-fastify.get("/admin/health", async (request, reply) => {
-  return { status: "Admin API working" };
-});
-
-// 404 handler
-fastify.setNotFoundHandler((request, reply) => {
-  reply.status(404).send({ error: "API endpoint not found" });
-});
-
-// Start server
-fastify.listen({ port: PORT, host: "0.0.0.0" }, (err, address) => {
-  if (err) {
-    fastify.log.error(err);
+const initializeDatabase = async () => {
+  try {
+    console.log('📦 Connecting DB...');
+    await testConnection();
+    await syncDatabase();
+    console.log('✅ DB Ready');
+    fastify.decorate('sequelize', sequelize);
+  } catch (error) {
+    console.error('❌ Database Failed:', error.message);
     process.exit(1);
   }
-  fastify.log.info(`HTTP Server running on ${address}`);
+};
+
+async function start() {
+  try {
+    await initializeDatabase();
+
+    fastify.register(require('@fastify/static'), {
+      root: path.join(process.cwd(), 'uploads'),
+      prefix: '/uploads/',
+    });
+
+
+
+    fastify.get('/status', async () => ({
+      status: 'Maid App API OK',
+      time: new Date().toISOString(),
+    }));
+
+    fastify.setNotFoundHandler((request, reply) => {
+      request.log.info(`Route ${request.method}:${request.url} not found`);
+      reply.code(404).send({ message: 'Route not found' });
+    });
+
+    await fastify.listen({ port: PORT, host: '0.0.0.0' });
+    console.log(`🚀 API Running → http://localhost:${PORT}`);
+    console.log(fastify.printRoutes());
+  } catch (err) {
+    console.error('❌ Startup Error:', err);
+    process.exit(1);
+  }
+}
+
+process.on('SIGTERM', async () => {
+  await fastify.close();
+  await sequelize.close();
+  process.exit(0);
 });
+
+process.on('SIGINT', async () => {
+  await fastify.close();
+  await sequelize.close();
+  process.exit(0);
+});
+
+start();

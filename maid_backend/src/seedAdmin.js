@@ -1,26 +1,39 @@
-require('dotenv').config();
-const mongoose = require('mongoose');
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '../.env') });
+const sequelize = require('./config/db');
 const Admin = require('./models/Admin');
-const bcrypt = require('bcrypt');
 
-const MONGO_URI = process.env.MONGO_URI;
+async function seedAdmin() {
+  try {
+    await sequelize.authenticate();
+    console.log('Connected to PostgreSQL');
 
-mongoose.connect(MONGO_URI);
+    // ลบ admin เก่าทั้งหมด
+    await Admin.destroy({ where: {} });
+    console.log('Deleted existing admins');
 
-async function createAdmin() {
-  const username = 'admin'; // ชื่อแอดมิน
-  const password = 'secret123'; // รหัสผ่านแอดมิน
-  const hash = await bcrypt.hash(password, 10);
+    // สร้าง admin ใหม่ (password จะถูก hash อัตโนมัติจาก beforeCreate hook)
+    const admin = await Admin.create({
+      username: 'admin',
+      password: 'secret123', // รหัสเดิมที่คุณต้องการ
+      email: 'admin@maid.com',
+      full_name: 'System Administrator',
+      role: 'admin',
+      is_active: true
+    });
 
-  const exists = await Admin.findOne({ username });
-  if (exists) {
-    console.log('Admin already exists');
-    process.exit();
+    console.log('✅ Admin created successfully:');
+    console.log('  Username:', admin.username);
+    console.log('  Email:', admin.email);
+    console.log('  Role:', admin.role);
+    console.log('  Password: secret123'); // แสดงรหัสจริงเพื่อจำ
+
+    await sequelize.close();
+    process.exit(0);
+  } catch (error) {
+    console.error('❌ Error seeding admin:', error);
+    process.exit(1);
   }
-
-  await Admin.create({ username, password: hash });
-  console.log('Admin created');
-  process.exit();
 }
 
-createAdmin();
+seedAdmin();

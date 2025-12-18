@@ -1,33 +1,62 @@
 const jwt = require('jsonwebtoken');
-const User = require('../models/User');
 
-const authMiddleware = async (request, reply) => {
-  let token;
+const JWT_SECRET = process.env.JWT_SECRET || 'secret';
 
-  // ตรวจสอบ header Authorization
-  if (
-    request.headers.authorization &&
-    request.headers.authorization.startsWith('Bearer')
-  ) {
-    try {
-      token = request.headers.authorization.split(' ')[1];
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+/**
+ * ตรวจ JWT เฉย ๆ
+ * ใส่ user ลง request.user
+ */
+exports.requireAuth = async (request, reply) => {
+  try {
+    const authHeader = request.headers.authorization;
 
-      // decoded.id ต้องตรงกับที่ backend สร้าง token ตอน login
-      request.user = await User.findById(decoded.id).select('-password');
-      if (!request.user) {
-        return reply.status(401).send({ message: 'Not authorized, user not found' });
-      }
-      // ผ่าน
-      return;
-    } catch (error) {
-      console.error(error);
-      return reply.status(401).send({ message: 'Not authorized, token failed' });
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return reply.code(401).send({ message: 'Unauthorized: no token' });
     }
-  }
 
-  // ถ้าไม่มี token
-  return reply.status(401).send({ message: 'Not authorized, no token' });
+    const token = authHeader.slice(7);
+    const payload = jwt.verify(token, JWT_SECRET);
+
+    if (payload.role !== 'user') {
+      return reply.code(403).send({ message: 'User only' });
+    } 
+
+    // ⭐ สำคัญที่สุด
+    request.user = payload; // { account_id, role }
+
+  } catch (err) {
+    console.error('[AuthError]', err.message);
+    return reply.code(401).send({ message: 'Invalid token' });
+  }
 };
 
-module.exports = authMiddleware;
+/**
+ * ตรวจ JWT + role
+ */
+exports.requireRole = (requiredRole) => {
+  return async (request, reply) => {
+    try {
+      const authHeader = request.headers.authorization;
+
+      if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        return reply.code(401).send({ message: 'Unauthorized: no token' });
+      }
+
+      const token = authHeader.slice(7);
+      const payload = jwt.verify(token, JWT_SECRET);
+
+      if (!payload.role || payload.role !== requiredRole) {
+        return reply
+          .code(403)
+          .send({ message: 'Forbidden: role mismatch' });
+      }
+
+      // ⭐ ต้อง set ทุกครั้ง
+      request.user = payload;
+
+    } catch (err) {
+      console.error('[AuthRoleError]', err.message);
+      return reply.code(401).send({ message: 'Invalid token' });
+    }
+  };
+};

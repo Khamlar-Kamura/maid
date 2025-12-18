@@ -1,39 +1,38 @@
 import 'package:flutter/material.dart';
-import 'screens/login_page.dart';
-import 'screens/splash.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:provider/provider.dart';
 
-void main() {
-  runApp(const MyApp());
-}
+import 'app.dart';
+import 'features/dashboard/user/tabs/profiles/address/location/location_controller.dart';
 
-class MyApp extends StatelessWidget {
-  const MyApp({Key? key}) : super(key: key);
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
 
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
-      supportedLocales: const [
-        Locale('en', ''),
-        Locale('lo', 'LA'),
-      ],
-      debugShowCheckedModeBanner: false,
-      home: SplashScreen(
-        onFinish: () {
-          // ใช้ navigatorKey เพื่อให้ context ทำงานได้
-          navigatorKey.currentState?.pushReplacement(
-            MaterialPageRoute(builder: (context) => const LoginPage()),
-          );
-        },
-      ),
-      navigatorKey: navigatorKey,
+  try {
+    await Firebase.initializeApp();
+    final app = Firebase.app();
+    debugPrint('[Firebase] app=${app.name} options=${app.options}');
+
+    final settings = await FirebaseMessaging.instance.requestPermission(
+      alert: true,
+      badge: true,
+      sound: true,
+      provisional: true,
     );
+    debugPrint('[FCM] permission status: ${settings.authorizationStatus}');
+  } catch (e) {
+    debugPrint('[Firebase] initializeApp failed: $e');
   }
-}
 
-final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+  runApp(
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider(
+          create: (_) => LocationController(),
+        ),
+      ],
+      child: const MaidApp(),
+    ),
+  );
+}
